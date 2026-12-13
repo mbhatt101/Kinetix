@@ -1,0 +1,13 @@
+{
+  "name": "kinetix-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:api": "npm --prefix api run dev",
+    "dev:web": "npm --prefix web run dev",
+    "dev:mobile": "npm --prefix mobile run start",
+    "test:api": "npm --prefix api test",
+    "build:api": "npm --prefix api run build",
+    "build:web": "npm --prefix web run build"
+  }
+}

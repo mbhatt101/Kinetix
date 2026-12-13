@@ -1,0 +1,237 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Role {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  description     String   @default("")
+  permissionsJson String   @default("[]")
+  isSystem        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  users User[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  employeeCode String   @unique
+  name         String
+  email        String   @unique
+  passwordHash String
+  roleId       String
+  department   String   @default("General")
+  managerId    String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  role              Role               @relation(fields: [roleId], references: [id])
+  manager           User?              @relation("ManagerToReports", fields: [managerId], references: [id])
+  directReports     User[]             @relation("ManagerToReports")
+  attendanceRecords AttendanceRecord[]
+  leaveBalances     LeaveBalance[]
+  leaveRequests     LeaveRequest[]     @relation("EmployeeLeaves")
+  reviewedLeaves    LeaveRequest[]     @relation("ReviewerLeaves")
+  verifiedRecords   AttendanceRecord[] @relation("AttendanceVerifier")
+  assignedAssets    Asset[]            @relation("AssetAssignee")
+  assetTransactions AssetTransaction[] @relation("AssetTxUser")
+  performedAssetTxs AssetTransaction[] @relation("AssetTxPerformer")
+  assetAudits       AssetAudit[]       @relation("AssetAuditor")
+  consumableLogs    ConsumableLog[]    @relation("ConsumableActor")
+}
+
+model OfficeLocation {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  address      String   @default("")
+  latitude     Float
+  longitude    Float
+  radiusMeters Int      @default(150)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  attendanceRecords AttendanceRecord[]
+  assets            Asset[]
+  consumables       ConsumableItem[]
+}
+
+model AttendanceRecord {
+  id                     String    @id @default(cuid())
+  userId                 String
+  officeId               String
+  date                   String
+  clockInAt              DateTime
+  clockInLat             Float
+  clockInLng             Float
+  clockInDistanceMeters  Float
+  clockOutAt             DateTime?
+  clockOutLat            Float?
+  clockOutLng            Float?
+  clockOutDistanceMeters Float?
+  status                 String    @default("PRESENT")
+  totalMinutes           Int?
+  isMocked               Boolean   @default(false)
+  accuracyMeters         Float?
+  notes                  String?
+  verificationStatus     String    @default("UNVERIFIED")
+  verifiedById           String?
+  verifiedAt             DateTime?
+  verificationNote       String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  user       User           @relation(fields: [userId], references: [id])
+  office     OfficeLocation @relation(fields: [officeId], references: [id])
+  verifiedBy User?          @relation("AttendanceVerifier", fields: [verifiedById], references: [id])
+
+  @@index([userId, date])
+  @@index([date])
+}
+
+model LeaveType {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  name              String
+  description       String   @default("")
+  defaultAnnualDays Float    @default(0)
+  isPaid            Boolean  @default(true)
+  requiresApproval  Boolean  @default(true)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  balances LeaveBalance[]
+  requests LeaveRequest[]
+}
+
+model LeaveBalance {
+  id            String   @id @default(cuid())
+  userId        String
+  leaveTypeId   String
+  year          Int
+  allocatedDays Float    @default(0)
+  usedDays      Float    @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id])
+  leaveType LeaveType @relation(fields: [leaveTypeId], references: [id])
+
+  @@unique([userId, leaveTypeId, year])
+}
+
+model LeaveRequest {
+  id            String    @id @default(cuid())
+  userId        String
+  leaveTypeId   String
+  startDate     String
+  endDate       String
+  daysCount     Float
+  reason        String
+  status        String    @default("PENDING")
+  reviewedById  String?
+  reviewedAt    DateTime?
+  reviewComment String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user       User      @relation("EmployeeLeaves", fields: [userId], references: [id])
+  leaveType  LeaveType @relation(fields: [leaveTypeId], references: [id])
+  reviewedBy User?     @relation("ReviewerLeaves", fields: [reviewedById], references: [id])
+
+  @@index([userId, status])
+}
+
+model Asset {
+  id           String    @id @default(cuid())
+  assetTag     String    @unique
+  serialNumber String    @unique
+  name         String
+  category     String
+  brandModel   String    @default("")
+  status       String    @default("AVAILABLE")
+  condition    String    @default("GOOD")
+  officeId     String?
+  assignedToId String?
+  checkedOutAt DateTime?
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  office       OfficeLocation?    @relation(fields: [officeId], references: [id])
+  assignedTo   User?              @relation("AssetAssignee", fields: [assignedToId], references: [id])
+  transactions AssetTransaction[]
+  audits       AssetAudit[]
+
+  @@index([status, category])
+}
+
+model AssetTransaction {
+  id                String   @id @default(cuid())
+  assetId           String
+  userId            String
+  performedById     String
+  action            String
+  conditionAtAction String
+  notes             String?
+  createdAt         DateTime @default(now())
+
+  asset       Asset @relation(fields: [assetId], references: [id])
+  user        User  @relation("AssetTxUser", fields: [userId], references: [id])
+  performedBy User  @relation("AssetTxPerformer", fields: [performedById], references: [id])
+
+  @@index([assetId, createdAt])
+}
+
+model AssetAudit {
+  id          String   @id @default(cuid())
+  assetId     String
+  auditedById String
+  scannedCode String
+  auditStatus String
+  notes       String?
+  auditedAt   DateTime @default(now())
+
+  asset     Asset @relation(fields: [assetId], references: [id])
+  auditedBy User  @relation("AssetAuditor", fields: [auditedById], references: [id])
+
+  @@index([assetId, auditedAt])
+}
+
+model ConsumableItem {
+  id             String   @id @default(cuid())
+  sku            String   @unique
+  name           String
+  category       String
+  officeId       String?
+  quantityOnHand Int      @default(0)
+  minThreshold   Int      @default(5)
+  unit           String   @default("pcs")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  office OfficeLocation? @relation(fields: [officeId], references: [id])
+  logs   ConsumableLog[]
+}
+
+model ConsumableLog {
+  id            String   @id @default(cuid())
+  itemId        String
+  delta         Int
+  reason        String
+  performedById String
+  createdAt     DateTime @default(now())
+
+  item        ConsumableItem @relation(fields: [itemId], references: [id])
+  performedBy User           @relation("ConsumableActor", fields: [performedById], references: [id])
+
+  @@index([itemId, createdAt])
+}
