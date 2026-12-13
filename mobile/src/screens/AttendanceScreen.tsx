@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  AppStateStatus,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -37,8 +39,12 @@ export function AttendanceScreen() {
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const loadingRef = useRef(false);
 
   const loadState = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     setErrorMsg('');
     setLoading(true);
     try {
@@ -67,12 +73,26 @@ export function AttendanceScreen() {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load location');
     } finally {
+      loadingRef.current = false;
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     loadState();
+  }, [loadState]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (appStateRef.current !== 'active' && nextAppState === 'active') {
+        loadState();
+      }
+      appStateRef.current = nextAppState;
+    });
+
+    return () => {
+      subscription.remove();
+    };
   }, [loadState]);
 
   const geo = coords
