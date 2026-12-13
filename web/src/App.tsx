@@ -2,10 +2,12 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { MyAttendancePage } from './pages/MyAttendancePage';
 import { LeavesPage } from './pages/LeavesPage';
+import { LeaveCalendarPage } from './pages/LeaveCalendarPage';
 import { ManagerApprovalsPage } from './pages/ManagerApprovalsPage';
 import { AttendanceVerificationPage } from './pages/AttendanceVerificationPage';
 import { AdminEmployeesPage } from './pages/AdminEmployeesPage';
@@ -31,6 +33,9 @@ function ProtectedRoute({
   if (!user) {
     return <Navigate to="/login" replace />;
   }
+  if (user.mustChangePassword) {
+    return <ChangePasswordModal forced />;
+  }
   if (permission && !hasPermission(permission)) {
     return <Navigate to="/" replace />;
   }
@@ -53,6 +58,7 @@ export function App() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/attendance" element={<MyAttendancePage />} />
             <Route path="/leaves" element={<LeavesPage />} />
+            <Route path="/leave-calendar" element={<LeaveCalendarPage />} />
             <Route path="/my-assets" element={<MyAssetsPage />} />
             <Route
               path="/approvals"

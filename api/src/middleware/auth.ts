@@ -13,6 +13,7 @@ export interface AuthUser {
   roleName: string;
   permissions: PermissionKey[];
   managerId: string | null;
+  mustChangePassword: boolean;
 }
 
 declare global {
@@ -66,6 +67,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       roleName: user.role.name,
       permissions: parsePermissions(user.role.permissionsJson),
       managerId: user.managerId,
+      mustChangePassword: user.mustChangePassword,
     };
 
     next();

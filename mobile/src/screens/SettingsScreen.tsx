@@ -1,16 +1,20 @@
-import React from 'react';
-import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import { Modal, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { MobileUser } from './LoginScreen';
+import { ChangePasswordScreen } from './ChangePasswordScreen';
 
 export function SettingsScreen({
   user,
+  onUserUpdate,
   onLogout,
 }: {
   user: MobileUser;
+  onUserUpdate: (updated: MobileUser) => void;
   onLogout: () => void;
 }) {
   const { isDark, colors, setDarkMode } = useTheme();
+  const [showChangePassword, setShowChangePassword] = useState(false);
 
   return (
     <ScrollView
@@ -60,11 +64,36 @@ export function SettingsScreen({
       </View>
 
       <TouchableOpacity
+        style={[
+          styles.changePasswordButton,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+        onPress={() => setShowChangePassword(true)}
+      >
+        <Text style={[styles.changePasswordText, { color: colors.accent }]}>Change Password</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
         style={[styles.logoutButton, { backgroundColor: colors.danger }]}
         onPress={onLogout}
       >
         <Text style={styles.logoutText}>Sign Out</Text>
       </TouchableOpacity>
+
+      <Modal
+        visible={showChangePassword}
+        animationType="slide"
+        onRequestClose={() => setShowChangePassword(false)}
+      >
+        <ChangePasswordScreen
+          user={user}
+          onSuccess={(updated) => {
+            onUserUpdate(updated);
+            setShowChangePassword(false);
+          }}
+          onCancel={() => setShowChangePassword(false)}
+        />
+      </Modal>
     </ScrollView>
   );
 }
@@ -94,6 +123,13 @@ const styles = StyleSheet.create({
   },
   infoLabel: { fontSize: 13 },
   infoValue: { fontSize: 13, fontWeight: '600' },
+  changePasswordButton: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  changePasswordText: { fontSize: 15, fontWeight: '700' },
   logoutButton: {
     borderRadius: 12,
     paddingVertical: 14,

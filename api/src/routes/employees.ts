@@ -90,6 +90,7 @@ router.post('/', authenticate, requirePermission('canManageEmployees'), async (r
         roleId: role.id,
         department: parsed.data.department,
         managerId: parsed.data.managerId ?? null,
+        mustChangePassword: true,
       },
       select: {
         id: true,

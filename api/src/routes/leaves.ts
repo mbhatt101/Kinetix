@@ -196,6 +196,57 @@ router.get('/team', authenticate, requirePermission('canApproveLeaves'), async (
   res.json({ requests });
 });
 
+router.get('/calendar', authenticate, async (req, res) => {
+  const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
+  const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+
+  if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    res.status(400).json({ error: 'Invalid startDate format (expected YYYY-MM-DD)' });
+    return;
+  }
+  if (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    res.status(400).json({ error: 'Invalid endDate format (expected YYYY-MM-DD)' });
+    return;
+  }
+
+  const canViewAll = req.user!.permissions.includes('canViewAllReports');
+  const canApprove = req.user!.permissions.includes('canApproveLeaves');
+
+  const userScope = canViewAll
+    ? {}
+    : canApprove
+    ? {
+        OR: [{ userId: req.user!.id }, { user: { managerId: req.user!.id } }],
+      }
+    : { userId: req.user!.id };
+
+  const dateFilter =
+    startDate && endDate
+      ? {
+          AND: [{ startDate: { lte: endDate } }, { endDate: { gte: startDate } }],
+        }
+      : startDate
+      ? { endDate: { gte: startDate } }
+      : endDate
+      ? { startDate: { lte: endDate } }
+      : {};
+
+  const requests = await prisma.leaveRequest.findMany({
+    where: {
+      ...userScope,
+      ...dateFilter,
+    },
+    orderBy: [{ startDate: 'asc' }, { createdAt: 'desc' }],
+    include: {
+      leaveType: true,
+      user: { select: { id: true, employeeCode: true, name: true, email: true, department: true } },
+      reviewedBy: { select: { id: true, name: true } },
+    },
+  });
+
+  res.json({ requests });
+});
+
 router.patch('/:id/review', authenticate, requirePermission('canApproveLeaves'), async (req, res) => {
   const parsed = reviewLeaveSchema.safeParse(req.body);
   if (!parsed.success) {

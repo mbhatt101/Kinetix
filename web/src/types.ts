@@ -19,6 +19,7 @@ export interface User {
   roleName: string;
   permissions: PermissionKey[];
   managerId: string | null;
+  mustChangePassword: boolean;
 }
 
 export interface PermissionCatalogItem {

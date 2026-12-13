@@ -9,8 +9,10 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Kinetix uses your location to verify you are within office premises when registering attendance."
-      }
+        "NSLocationWhenInUseUsageDescription": "Kinetix uses your location to verify you are within office premises when registering attendance.",
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "bundleIdentifier": "com.mahendrabhatt.kinetixmobile"
     },
     "android": {
       "adaptiveIcon": {

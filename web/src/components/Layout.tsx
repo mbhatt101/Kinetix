@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import {
   CalendarCheck,
+  CalendarDays,
   CalendarPlus,
   CheckSquare,
   FileSpreadsheet,
+  KeyRound,
   Laptop,
   LayoutDashboard,
   LogOut,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PermissionKey } from '../types';
+import { ChangePasswordModal } from './ChangePasswordModal';
 
 interface NavItem {
   to: string;
@@ -27,11 +30,13 @@ interface NavItem {
 
 export function Layout() {
   const { user, logout, hasPermission } = useAuth();
+  const [showChangePassword, setShowChangePassword] = useState(false);
 
   const navItems: NavItem[] = [
     { to: '/', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { to: '/attendance', label: 'My Attendance', icon: <CalendarCheck className="w-4 h-4" /> },
     { to: '/leaves', label: 'My Leaves', icon: <CalendarPlus className="w-4 h-4" /> },
+    { to: '/leave-calendar', label: 'Leave Calendar', icon: <CalendarDays className="w-4 h-4" /> },
     { to: '/my-assets', label: 'My Assets', icon: <Laptop className="w-4 h-4" /> },
     {
       to: '/approvals',
@@ -122,8 +127,15 @@ export function Layout() {
             {user?.roleName} · {user?.department}
           </div>
           <button
+            onClick={() => setShowChangePassword(true)}
+            className="mt-3 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-slate-800/70 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            Change Password
+          </button>
+          <button
             onClick={logout}
-            className="mt-3 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+            className="mt-2 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             Sign Out
@@ -136,6 +148,10 @@ export function Layout() {
           <Outlet />
         </div>
       </main>
+
+      {showChangePassword && (
+        <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
+      )}
     </div>
   );
 }

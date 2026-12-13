@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { execSync } from 'child_process';
 import fs from 'fs';
@@ -13,6 +13,7 @@ import { app } from '../src/app';
 import { prisma } from '../src/lib/prisma';
 import { ALL_PERMISSION_KEYS } from '../src/utils/permissions';
 import { evaluateGeofence, haversineDistanceMeters } from '../src/utils/geofence';
+import * as mailer from '../src/utils/mailer';
 
 let adminToken = '';
 let managerToken = '';
@@ -409,5 +410,105 @@ describe('IT & Office Asset Tracking', () => {
     expect(issueRes.status).toBe(200);
     expect(issueRes.body.item.quantityOnHand).toBe(4);
     expect(issueRes.body.item.isLowStock).toBe(true);
+  });
+
+  it('supports first-login password change, OTP login, and forgot password reset', async () => {
+    const rolesRes = await request(app)
+      .get('/api/roles')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(rolesRes.status).toBe(200);
+    const empRole = rolesRes.body.roles.find((r: { name: string }) => r.name === 'EMPLOYEE');
+    expect(empRole).toBeTruthy();
+
+    // Admin creates a new employee -> mustChangePassword should be true
+    const createRes = await request(app)
+      .post('/api/employees')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        employeeCode: 'EMP-OTP-1',
+        name: 'OTP Test User',
+        email: 'otp.user@kinetix.local',
+        roleId: empRole.id,
+        department: 'Engineering',
+      });
+    expect(createRes.status).toBe(201);
+
+    // First login returns mustChangePassword: true
+    const firstLoginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'otp.user@kinetix.local', password: 'Password123!' });
+    expect(firstLoginRes.status).toBe(200);
+    expect(firstLoginRes.body.user.mustChangePassword).toBe(true);
+    const firstToken = firstLoginRes.body.token;
+
+    // First-login password change works without currentPassword and clears mustChangePassword
+    const changeRes = await request(app)
+      .post('/api/auth/password/change')
+      .set('Authorization', `Bearer ${firstToken}`)
+      .send({ newPassword: 'NewSecurePassword1!' });
+    expect(changeRes.status).toBe(200);
+    expect(changeRes.body.user.mustChangePassword).toBe(false);
+
+    // Subsequent voluntary change requires currentPassword
+    const missingCurrentRes = await request(app)
+      .post('/api/auth/password/change')
+      .set('Authorization', `Bearer ${firstToken}`)
+      .send({ newPassword: 'AnotherPassword2!' });
+    expect(missingCurrentRes.status).toBe(400);
+
+    // OTP Login flow
+    const spy = vi.spyOn(mailer, 'sendOtpEmail').mockResolvedValue(undefined);
+    const otpReqRes = await request(app)
+      .post('/api/auth/otp/request')
+      .send({ email: 'otp.user@kinetix.local', purpose: 'LOGIN' });
+    expect(otpReqRes.status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const loginOtp = spy.mock.calls[0][0].otp;
+
+    // Cooldown prevents immediate second request
+    const cooldownRes = await request(app)
+      .post('/api/auth/otp/request')
+      .send({ email: 'otp.user@kinetix.local', purpose: 'LOGIN' });
+    expect(cooldownRes.status).toBe(429);
+
+    // Wrong OTP fails
+    const badOtpRes = await request(app)
+      .post('/api/auth/otp/login')
+      .send({ email: 'otp.user@kinetix.local', otp: '000000' });
+    expect(badOtpRes.status).toBe(400);
+
+    // Valid OTP signs in
+    const goodOtpRes = await request(app)
+      .post('/api/auth/otp/login')
+      .send({ email: 'otp.user@kinetix.local', otp: loginOtp });
+    expect(goodOtpRes.status).toBe(200);
+    expect(goodOtpRes.body.token).toBeTruthy();
+    expect(goodOtpRes.body.user.email).toBe('otp.user@kinetix.local');
+
+    // Forgot Password flow
+    spy.mockClear();
+    const resetReqRes = await request(app)
+      .post('/api/auth/otp/request')
+      .send({ email: 'otp.user@kinetix.local', purpose: 'RESET_PASSWORD' });
+    expect(resetReqRes.status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const resetOtp = spy.mock.calls[0][0].otp;
+    spy.mockRestore();
+
+    const resetRes = await request(app)
+      .post('/api/auth/password/reset')
+      .send({
+        email: 'otp.user@kinetix.local',
+        otp: resetOtp,
+        newPassword: 'ResetPassword99!',
+      });
+    expect(resetRes.status).toBe(200);
+
+    // Login with new password succeeds
+    const postResetLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'otp.user@kinetix.local', password: 'ResetPassword99!' });
+    expect(postResetLogin.status).toBe(200);
+    expect(postResetLogin.body.user.mustChangePassword).toBe(false);
   });
 });

@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { getStoredToken, mobileApi, setStoredToken } from './src/services/api';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { LoginScreen, MobileUser } from './src/screens/LoginScreen';
+import { ChangePasswordScreen } from './src/screens/ChangePasswordScreen';
 import { AttendanceScreen } from './src/screens/AttendanceScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { LeavesScreen } from './src/screens/LeavesScreen';
@@ -68,6 +69,18 @@ function AppContent() {
     );
   }
 
+  if (user.mustChangePassword) {
+    return (
+      <SafeAreaView
+        style={[styles.flex, { backgroundColor: colors.loginBg }]}
+        edges={['top', 'bottom', 'left', 'right']}
+      >
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <ChangePasswordScreen forced user={user} onSuccess={setUser} onLogout={logout} />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView
       style={[styles.flex, { backgroundColor: colors.bg }]}
@@ -93,7 +106,9 @@ function AppContent() {
         {tab === 'attendance' && <AttendanceScreen />}
         {tab === 'history' && <HistoryScreen />}
         {tab === 'leaves' && <LeavesScreen />}
-        {tab === 'settings' && <SettingsScreen user={user} onLogout={logout} />}
+        {tab === 'settings' && (
+          <SettingsScreen user={user} onUserUpdate={setUser} onLogout={logout} />
+        )}
       </View>
 
       <View style={[styles.tabBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
