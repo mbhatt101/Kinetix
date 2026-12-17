@@ -164,3 +164,38 @@ Before building, configure:
   EAS provides an install link/QR code that employees open in Safari to install directly.
 - **Apple Developer Enterprise Program ($299/year)**:
   Supports in-house distribution for 100+ devices without UDID registration (requires Apple approval).
+
+---
+
+## 5. Smartwatch BLE Beacon Auto Attendance (Noise ColorFit Pro 2)
+
+Kinetix supports using a **Noise ColorFit Pro 2** smartwatch as a passive Bluetooth Low Energy (BLE) beacon for hands-free attendance, while keeping both watch and phone battery usage minimal.
+
+> **Note:** BLE scanning requires an **Expo Development Build** or standalone `.apk`/`.ipa` build (not Expo Go). Beacon mode operates over **Bluetooth** (no background location permission required); **Manual (Geofence)** mode uses foreground location only when the app is in use.
+
+### 1. One-Time Setup
+1. **Turn On Your Smartwatch & Phone Bluetooth**:
+   - Ensure your **Noise ColorFit Pro 2** is powered on and within 1–2 meters of your phone.
+   - Ensure **Bluetooth** is enabled on your phone.
+   - *(Tip)* If your watch is actively connected to the **NoiseFit** app and does not appear during scanning, temporarily disconnect it in NoiseFit so it broadcasts its BLE advertisement openly.
+2. **Open Kinetix Mobile & Sign In**:
+   - Log in to the Kinetix mobile app.
+3. **Scan & Verify Your Watch**:
+   - Open the **Settings** tab → **Attendance Automation**.
+   - Tap **Scan & Verify Noise Watch** and grant Bluetooth permission when prompted.
+   - Select your **Noise ColorFit Pro 2** from the discovered list. The phone calls `POST /api/beacons/verify` to store and verify the watch identifier in the database.
+4. **Enable Auto Smartwatch Beacon Mode**:
+   - In **Settings → Attendance Automation**, toggle **Auto Smartwatch Beacon** ON.
+
+### 2. Daily Usage (Hands-Free)
+1. **Wear Your Watch (Turned On)**:
+   - Keep your Noise ColorFit Pro 2 powered on and your phone's Bluetooth enabled.
+2. **First Signal of the Day (Automatic Clock-In)**:
+   - When your phone detects your verified watch over BLE, it calls `POST /api/attendance/beacon-register`.
+   - The **first** call of the day registers your **Clock-In** (`WATCH_BEACON`).
+3. **Subsequent Signals (Automatic Clock-Out)**:
+   - While in range, the phone throttles updates to at most once every **10 minutes** using low-power BLE scanning (`ScanMode.LowPower`) to preserve battery.
+   - Each update refreshes your latest timestamp; the **last** call of the day acts as your **Clock-Out** (`WATCH_BEACON`) and computes `totalMinutes`.
+4. **Switching Back to Manual Geofence Mode**:
+   - Open **Settings → Attendance Automation** anytime and toggle **Auto Smartwatch Beacon** OFF to return to **Manual (Geofence)** clock-in/clock-out.
+

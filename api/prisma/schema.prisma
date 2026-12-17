@@ -47,6 +47,7 @@ model User {
   assetAudits       AssetAudit[]       @relation("AssetAuditor")
   consumableLogs    ConsumableLog[]    @relation("ConsumableActor")
   otpCodes          OtpCode[]
+  watchBeacons      WatchBeacon[]
 }
 
 model OfficeLocation {
@@ -63,6 +64,7 @@ model OfficeLocation {
   attendanceRecords AttendanceRecord[]
   assets            Asset[]
   consumables       ConsumableItem[]
+  watchBeacons      WatchBeacon[]
 }
 
 model AttendanceRecord {
@@ -87,12 +89,16 @@ model AttendanceRecord {
   verifiedById           String?
   verifiedAt             DateTime?
   verificationNote       String?
+  clockInSource          String    @default("MANUAL")
+  clockOutSource         String?
+  watchBeaconId          String?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
-  user       User           @relation(fields: [userId], references: [id])
-  office     OfficeLocation @relation(fields: [officeId], references: [id])
-  verifiedBy User?          @relation("AttendanceVerifier", fields: [verifiedById], references: [id])
+  user        User           @relation(fields: [userId], references: [id])
+  office      OfficeLocation @relation(fields: [officeId], references: [id])
+  verifiedBy  User?          @relation("AttendanceVerifier", fields: [verifiedById], references: [id])
+  watchBeacon WatchBeacon?   @relation(fields: [watchBeaconId], references: [id])
 
   @@index([userId, date])
   @@index([date])
@@ -251,4 +257,33 @@ model OtpCode {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, purpose])
+}
+
+model WatchBeacon {
+  id                  String    @id @default(cuid())
+  userId              String
+  officeId            String?
+  isShared            Boolean   @default(false)
+  label               String    @default("Noise ColorFit Pro 2")
+  deviceName          String?
+  macAddress          String?
+  peripheralUuid      String?
+  serviceUuid         String?
+  manufacturerDataHex String?
+  rssiThreshold       Int       @default(-80)
+  isVerified          Boolean   @default(false)
+  verifiedAt          DateTime?
+  lastSeenAt          DateTime?
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  office            OfficeLocation?    @relation(fields: [officeId], references: [id])
+  attendanceRecords AttendanceRecord[]
+
+  @@index([userId, isActive])
+  @@index([isShared, isActive])
+  @@index([macAddress])
+  @@index([peripheralUuid])
 }

@@ -3,6 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { getStoredToken, mobileApi, setStoredToken } from './src/services/api';
+import { startWatchMonitor, stopWatchMonitor } from './src/services/watchBeacon';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { LoginScreen, MobileUser } from './src/screens/LoginScreen';
 import { ChangePasswordScreen } from './src/screens/ChangePasswordScreen';
@@ -40,7 +41,16 @@ function AppContent() {
       .finally(() => setChecking(false));
   }, []);
 
+  useEffect(() => {
+    if (user && !user.mustChangePassword) {
+      startWatchMonitor().catch(() => {});
+    } else {
+      stopWatchMonitor();
+    }
+  }, [user]);
+
   const logout = async () => {
+    stopWatchMonitor();
     await setStoredToken(null);
     setUser(null);
   };

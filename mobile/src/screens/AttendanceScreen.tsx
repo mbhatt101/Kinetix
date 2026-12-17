@@ -12,6 +12,13 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import { mobileApi } from '../services/api';
+import {
+  AttendanceMode,
+  getAttendanceMode,
+  getWatchMonitorStatus,
+  subscribeWatchStatus,
+  WatchMonitorStatus,
+} from '../services/watchBeacon';
 import { findNearestOffice, OfficeLocation } from '../utils/geofence';
 import { useTheme } from '../context/ThemeContext';
 
@@ -39,6 +46,8 @@ export function AttendanceScreen() {
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [attendanceMode, setAttendanceMode] = useState<AttendanceMode>('MANUAL');
+  const [watchStatus, setWatchStatus] = useState<WatchMonitorStatus>(getWatchMonitorStatus);
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
   const loadingRef = useRef(false);
 
@@ -48,12 +57,14 @@ export function AttendanceScreen() {
     setErrorMsg('');
     setLoading(true);
     try {
-      const [officeRes, todayRes] = await Promise.all([
+      const [officeRes, todayRes, mode] = await Promise.all([
         mobileApi<{ offices: OfficeLocation[] }>('/api/offices'),
         mobileApi<{ activeShift: AttendanceRecord | null }>('/api/attendance/today'),
+        getAttendanceMode(),
       ]);
       setOffices(officeRes.offices);
       setActiveShift(todayRes.activeShift);
+      setAttendanceMode(mode);
 
       const perm = await Location.requestForegroundPermissionsAsync();
       if (perm.status !== 'granted') {
@@ -80,6 +91,15 @@ export function AttendanceScreen() {
 
   useEffect(() => {
     loadState();
+  }, [loadState]);
+
+  useEffect(() => {
+    return subscribeWatchStatus((status) => {
+      setWatchStatus(status);
+      if (status.lastAction) {
+        loadState();
+      }
+    });
   }, [loadState]);
 
   useEffect(() => {
@@ -160,6 +180,23 @@ export function AttendanceScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={loadState} />}
     >
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>
+          Attendance Mode: {attendanceMode === 'AUTO_BEACON' ? 'Auto (Smartwatch Beacon)' : 'Manual (Geofence)'}
+        </Text>
+        <Text style={[styles.muted, { color: colors.muted }]}>
+          {attendanceMode === 'AUTO_BEACON'
+            ? watchStatus.message ||
+              'Your phone listens for the verified Noise ColorFit Pro 2 in low-power mode. Change this anytime in Settings.'
+            : 'Use Clock In / Clock Out below inside office geofence, or enable Auto Smartwatch Beacon in Settings.'}
+        </Text>
+        {attendanceMode === 'AUTO_BEACON' && watchStatus.error ? (
+          <Text style={{ color: colors.errorText, fontSize: 12, marginTop: 6 }}>
+            {watchStatus.error}
+          </Text>
+        ) : null}
+      </View>
+
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={[styles.cardTitle, { color: colors.text }]}>Geofence Status</Text>
         {coords ? (

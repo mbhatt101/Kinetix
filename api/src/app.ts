@@ -12,6 +12,7 @@ import leaveRoutes from './routes/leaves';
 import employeeRoutes from './routes/employees';
 import reportRoutes from './routes/reports';
 import assetRoutes from './routes/assets';
+import beaconRoutes from './routes/beacons';
 
 export const app = express();
 
@@ -32,6 +33,7 @@ app.use('/api/leaves', leaveRoutes);
 app.use('/api/employees', employeeRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/assets', assetRoutes);
+app.use('/api/beacons', beaconRoutes);
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error('Unhandled API error:', err);

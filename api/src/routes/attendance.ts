@@ -191,6 +191,164 @@ router.post('/clock-out', authenticate, requirePermission('canClockAttendance'),
   res.json({ record });
 });
 
+const beaconRegisterSchema = z.object({
+  watchBeaconId: z.string().min(1),
+  macAddress: z.string().trim().optional(),
+  peripheralUuid: z.string().trim().optional(),
+  rssi: z.number().int().min(-120).max(0),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  accuracyMeters: z.number().min(0).optional(),
+  isMocked: z.boolean().optional().default(false),
+  notes: z.string().max(300).optional(),
+});
+
+router.post('/beacon-register', authenticate, requirePermission('canClockAttendance'), async (req, res) => {
+  const parsed = beaconRegisterSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid beacon registration payload', details: parsed.error.flatten() });
+    return;
+  }
+
+  const {
+    watchBeaconId,
+    macAddress,
+    peripheralUuid,
+    rssi,
+    latitude,
+    longitude,
+    accuracyMeters,
+    isMocked,
+    notes,
+  } = parsed.data;
+
+  const beacon = await prisma.watchBeacon.findFirst({
+    where: {
+      id: watchBeaconId,
+      isActive: true,
+      isVerified: true,
+      OR: [
+        { userId: req.user!.id },
+        { isShared: true },
+      ],
+    },
+  });
+
+  if (!beacon) {
+    res.status(404).json({ error: 'Verified watch beacon not found for this user.' });
+    return;
+  }
+
+  const macMatches =
+    Boolean(beacon.macAddress) &&
+    Boolean(macAddress) &&
+    beacon.macAddress!.toUpperCase() === macAddress!.trim().toUpperCase();
+  const uuidMatches =
+    Boolean(beacon.peripheralUuid) &&
+    Boolean(peripheralUuid) &&
+    beacon.peripheralUuid!.toLowerCase() === peripheralUuid!.trim().toLowerCase();
+
+  if (!macMatches && !uuidMatches) {
+    res.status(403).json({ error: 'Watch broadcast identifier does not match registered watch.' });
+    return;
+  }
+
+  if (rssi < beacon.rssiThreshold) {
+    res.status(403).json({
+      error: `Watch signal too weak (${rssi} dBm). Required: ≥${beacon.rssiThreshold} dBm.`,
+    });
+    return;
+  }
+
+  const activeOffices = await prisma.officeLocation.findMany({ where: { isActive: true } });
+  if (activeOffices.length === 0) {
+    res.status(400).json({ error: 'No active office locations configured' });
+    return;
+  }
+
+  let resolvedOffice: { id: string; latitude: number; longitude: number } =
+    (beacon.officeId ? activeOffices.find((o) => o.id === beacon.officeId) : undefined) ??
+    activeOffices[0];
+  let resolvedLat = resolvedOffice.latitude;
+  let resolvedLng = resolvedOffice.longitude;
+  let resolvedDistance = 0;
+
+  if (latitude !== undefined && longitude !== undefined) {
+    const securityError = validateLocationSecurity(isMocked, accuracyMeters);
+    if (securityError) {
+      res.status(securityError.status).json({ error: securityError.error });
+      return;
+    }
+    const geo = evaluateGeofence(latitude, longitude, activeOffices);
+    if (geo.nearestOffice && geo.distanceMeters !== null) {
+      resolvedOffice = geo.nearestOffice;
+      resolvedDistance = geo.distanceMeters;
+    }
+    resolvedLat = latitude;
+    resolvedLng = longitude;
+  }
+
+  const now = new Date();
+  await prisma.watchBeacon.update({
+    where: { id: beacon.id },
+    data: { lastSeenAt: now },
+  });
+
+  const dateStr = todayDateStr(now);
+  const existingToday = await prisma.attendanceRecord.findFirst({
+    where: { userId: req.user!.id, date: dateStr },
+    orderBy: { clockInAt: 'asc' },
+  });
+
+  if (!existingToday) {
+    const record = await prisma.attendanceRecord.create({
+      data: {
+        userId: req.user!.id,
+        officeId: resolvedOffice.id,
+        date: dateStr,
+        clockInAt: now,
+        clockInLat: resolvedLat,
+        clockInLng: resolvedLng,
+        clockInDistanceMeters: resolvedDistance,
+        status: computeStatus(now),
+        isMocked,
+        accuracyMeters: accuracyMeters ?? null,
+        notes: notes ?? 'Auto registered via smartwatch beacon',
+        clockInSource: 'WATCH_BEACON',
+        watchBeaconId: beacon.id,
+      },
+      include: {
+        office: { select: { id: true, name: true, radiusMeters: true } },
+      },
+    });
+    res.status(201).json({ action: 'CLOCK_IN', record });
+    return;
+  }
+
+  const totalMinutes = Math.max(
+    1,
+    Math.round((now.getTime() - existingToday.clockInAt.getTime()) / 60000)
+  );
+
+  const record = await prisma.attendanceRecord.update({
+    where: { id: existingToday.id },
+    data: {
+      clockOutAt: now,
+      clockOutLat: resolvedLat,
+      clockOutLng: resolvedLng,
+      clockOutDistanceMeters: resolvedDistance,
+      clockOutSource: 'WATCH_BEACON',
+      watchBeaconId: existingToday.watchBeaconId ?? beacon.id,
+      totalMinutes,
+    },
+    include: {
+      office: { select: { id: true, name: true, radiusMeters: true } },
+    },
+  });
+
+  res.json({ action: 'CLOCK_OUT_UPDATED', record });
+});
+
 router.get('/today', authenticate, async (req, res) => {
   const dateStr = todayDateStr();
   const records = await prisma.attendanceRecord.findMany({
