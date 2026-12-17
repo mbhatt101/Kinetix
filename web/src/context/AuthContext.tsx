@@ -167,7 +167,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    if (user?.permissions.includes('canClockAttendance')) {
+    if (user?.permissions.includes('canClockAttendance') && isDesktopBrowser()) {
       try {
         const coords = await getBrowserLocation(3000);
         await apiFetch('/api/attendance/web-clock-out', {
