@@ -50,8 +50,10 @@ export interface OfficeLocation {
 export interface AttendanceRecord {
   id: string;
   userId: string;
-  officeId: string;
+  officeId: string | null;
   date: string;
+  workMode?: 'OFFICE' | 'WFH';
+  channel?: string;
   clockInAt: string;
   clockInLat: number;
   clockInLng: number;
@@ -65,7 +67,7 @@ export interface AttendanceRecord {
   verifiedAt?: string | null;
   verificationNote?: string | null;
   verifiedBy?: { id: string; name: string } | null;
-  office?: { id: string; name: string; radiusMeters?: number };
+  office?: { id: string; name: string; radiusMeters?: number } | null;
   user?: { id: string; employeeCode: string; name: string; department: string };
 }
 

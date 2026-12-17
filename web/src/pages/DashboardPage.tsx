@@ -41,6 +41,7 @@ export function DashboardPage() {
   }, [hasPermission]);
 
   const latestToday = todayRecords[0];
+  const firstToday = todayRecords[todayRecords.length - 1];
 
   return (
     <div className="space-y-6">
@@ -77,11 +78,18 @@ export function DashboardPage() {
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                {latestToday
-                  ? `${latestToday.office?.name ?? 'Office'} · In at ${new Date(
-                      latestToday.clockInAt
-                    ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                  : 'Use the Kinetix mobile app at your office to clock in.'}
+                {latestToday && firstToday
+                  ? `${latestToday.office?.name ?? (latestToday.workMode === 'WFH' ? 'Remote (WFH)' : 'Office')} · In at ${new Date(
+                      firstToday.clockInAt
+                    ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${
+                      latestToday.clockOutAt
+                        ? ` · Out at ${new Date(latestToday.clockOutAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}`
+                        : ''
+                    }`
+                  : 'Use the Kinetix mobile app at your office, or sign in on desktop from home for WFH.'}
               </p>
             </div>
 

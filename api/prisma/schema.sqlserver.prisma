@@ -74,8 +74,10 @@ model OfficeLocation {
 model AttendanceRecord {
   id                     String    @id @default(cuid())
   userId                 String
-  officeId               String
+  officeId               String?
   date                   String
+  workMode               String    @default("OFFICE")
+  channel                String    @default("MOBILE_APP")
   clockInAt              DateTime
   clockInLat             Float
   clockInLng             Float
@@ -96,9 +98,9 @@ model AttendanceRecord {
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
-  user       User           @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  office     OfficeLocation @relation(fields: [officeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  verifiedBy User?          @relation("AttendanceVerifier", fields: [verifiedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  user       User            @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  office     OfficeLocation? @relation(fields: [officeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  verifiedBy User?           @relation("AttendanceVerifier", fields: [verifiedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([userId, date])
   @@index([date])

@@ -93,7 +93,9 @@ export function MyAttendancePage() {
                 records.map((r) => (
                   <tr key={r.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-medium text-slate-900">{r.date}</td>
-                    <td className="px-4 py-3 text-slate-700">{r.office?.name ?? '—'}</td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {r.office?.name ?? (r.workMode === 'WFH' ? 'Remote (WFH)' : '—')}
+                    </td>
                     <td className="px-4 py-3 text-slate-700">
                       {new Date(r.clockInAt).toLocaleTimeString([], {
                         hour: '2-digit',

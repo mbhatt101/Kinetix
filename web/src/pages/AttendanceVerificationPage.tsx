@@ -105,7 +105,9 @@ export function AttendanceVerificationPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">{r.date}</div>
-                      <div className="text-xs text-slate-500">{r.office?.name}</div>
+                      <div className="text-xs text-slate-500">
+                        {r.office?.name ?? (r.workMode === 'WFH' ? 'Remote (WFH)' : '—')}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-slate-700">
                       {new Date(r.clockInAt).toLocaleTimeString([], {

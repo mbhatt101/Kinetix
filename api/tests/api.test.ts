@@ -8,6 +8,7 @@ import bcrypt from 'bcryptjs';
 const testDbPath = path.resolve(__dirname, '../prisma/test.db');
 process.env.DATABASE_URL = `file:${testDbPath}`;
 process.env.JWT_SECRET = 'test-secret';
+process.env.WEB_MAX_GPS_ACCURACY_METERS = '100';
 
 import { app } from '../src/app';
 import { prisma } from '../src/lib/prisma';
@@ -229,6 +230,114 @@ describe('Attendance geofencing endpoints', () => {
     expect(managerVerify.status).toBe(200);
     expect(managerVerify.body.record.verificationStatus).toBe('VERIFIED');
     expect(managerVerify.body.record.verifiedBy.name).toBe('Test Manager');
+  });
+});
+
+describe('Web WFH Auto Attendance & Channel Restriction', () => {
+  const desktopUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36';
+  const mobileUA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
+
+  it('rejects web-clock-in from mobile browsers with 403', async () => {
+    const res = await request(app)
+      .post('/api/attendance/web-clock-in')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', mobileUA)
+      .send({ latitude: 37.8044, longitude: -122.2712, accuracyMeters: 40 });
+
+    expect(res.status).toBe(403);
+  });
+
+  it('rejects web-clock-in when accuracy exceeds 100m', async () => {
+    const res = await request(app)
+      .post('/api/attendance/web-clock-in')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', desktopUA)
+      .send({ latitude: 37.8044, longitude: -122.2712, accuracyMeters: 150 });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('prompts mobile app without creating a record when at office coordinates', async () => {
+    const res = await request(app)
+      .post('/api/attendance/web-clock-in')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', desktopUA)
+      .send({ latitude: 37.77495, longitude: -122.4194, accuracyMeters: 30 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.action).toBe('USE_MOBILE_APP');
+    expect(res.body.office.id).toBe(hqOfficeId);
+    expect(res.body.alreadyClockedIn).toBe(false);
+  });
+
+  it('auto clocks in WFH on desktop outside office and clocks out on web-clock-out', async () => {
+    const clockIn = await request(app)
+      .post('/api/attendance/web-clock-in')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', desktopUA)
+      .send({ latitude: 37.8044, longitude: -122.2712, accuracyMeters: 85 });
+
+    expect(clockIn.status).toBe(201);
+    expect(clockIn.body.action).toBe('CLOCKED_IN_WFH');
+    expect(clockIn.body.record.workMode).toBe('WFH');
+    expect(clockIn.body.record.channel).toBe('WEB_DESKTOP');
+    expect(clockIn.body.record.officeId).toBeNull();
+
+    // Re-login while clocked in returns ALREADY_CLOCKED_IN
+    const reLogin = await request(app)
+      .post('/api/attendance/web-clock-in')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', desktopUA)
+      .send({ latitude: 37.8044, longitude: -122.2712, accuracyMeters: 85 });
+
+    expect(reLogin.status).toBe(200);
+    expect(reLogin.body.action).toBe('ALREADY_CLOCKED_IN');
+
+    // Web logout clocks out the WFH shift
+    const clockOut = await request(app)
+      .post('/api/attendance/web-clock-out')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', desktopUA)
+      .send({});
+
+    expect(clockOut.status).toBe(200);
+    expect(clockOut.body.clockedOut).toBe(true);
+    expect(clockOut.body.record.totalMinutes).toBeGreaterThanOrEqual(1);
+
+    // Re-login after clocking out creates a new attendance record
+    const afterLogout = await request(app)
+      .post('/api/attendance/web-clock-in')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', desktopUA)
+      .send({ latitude: 37.8044, longitude: -122.2712, accuracyMeters: 85 });
+
+    expect(afterLogout.status).toBe(201);
+    expect(afterLogout.body.action).toBe('CLOCKED_IN_WFH');
+    expect(afterLogout.body.record.id).not.toBe(clockIn.body.record.id);
+
+    const secondClockOut = await request(app)
+      .post('/api/attendance/web-clock-out')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('User-Agent', desktopUA)
+      .send({});
+    expect(secondClockOut.status).toBe(200);
+    expect(secondClockOut.body.clockedOut).toBe(true);
+
+    // Adjust first clock-in and last clock-out to verify first-in / last-out daily calculation
+    const firstIn = new Date(clockIn.body.record.clockInAt);
+    const twoHoursLater = new Date(firstIn.getTime() + 120 * 60000);
+    await prisma.attendanceRecord.update({
+      where: { id: secondClockOut.body.record.id },
+      data: { clockOutAt: twoHoursLater, totalMinutes: 10 },
+    });
+
+    const reportRes = await request(app)
+      .get('/api/reports/attendance')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(reportRes.status).toBe(200);
+    const managerSummary = reportRes.body.summary.find((s: { email: string }) => s.email === 'manager@test.local');
+    expect(managerSummary.presentDays).toBe(1);
+    expect(managerSummary.totalHours).toBe(2);
   });
 });
 

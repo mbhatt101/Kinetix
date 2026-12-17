@@ -64,9 +64,42 @@ async function buildAttendanceReport(params: {
   const summary = employees.map((emp) => {
     const empRecords = records.filter((r) => r.userId === emp.id);
     const empLeaves = approvedLeaves.filter((l) => l.userId === emp.id);
-    const presentDays = new Set(empRecords.map((r) => r.date)).size;
-    const lateCount = empRecords.filter((r) => r.status === 'LATE').length;
-    const totalMinutes = empRecords.reduce((acc, r) => acc + (r.totalMinutes ?? 0), 0);
+
+    // Group records by date; calculate attendance using first clock-in and last clock-out per day
+    const recordsByDate = new Map<string, typeof empRecords>();
+    for (const r of empRecords) {
+      const list = recordsByDate.get(r.date) ?? [];
+      list.push(r);
+      recordsByDate.set(r.date, list);
+    }
+
+    const presentDays = recordsByDate.size;
+    let lateCount = 0;
+    let totalMinutes = 0;
+
+    for (const dayRecords of recordsByDate.values()) {
+      const sortedByIn = [...dayRecords].sort(
+        (a, b) => a.clockInAt.getTime() - b.clockInAt.getTime()
+      );
+      const firstRecord = sortedByIn[0];
+      if (firstRecord.status === 'LATE') {
+        lateCount += 1;
+      }
+
+      const clockOuts = dayRecords
+        .map((r) => r.clockOutAt)
+        .filter((dt): dt is Date => dt !== null)
+        .sort((a, b) => a.getTime() - b.getTime());
+
+      if (clockOuts.length > 0) {
+        const lastClockOut = clockOuts[clockOuts.length - 1];
+        totalMinutes += Math.max(
+          1,
+          Math.round((lastClockOut.getTime() - firstRecord.clockInAt.getTime()) / 60000)
+        );
+      }
+    }
+
     const leaveDays = empLeaves.reduce((acc, l) => acc + l.daysCount, 0);
 
     return {
@@ -126,7 +159,7 @@ router.get('/attendance/csv', authenticate, requirePermission('canViewAllReports
       csvEscape(r.user.name),
       csvEscape(r.user.department),
       csvEscape(r.date),
-      csvEscape(r.office.name),
+      csvEscape(r.office?.name ?? 'Remote (WFH)'),
       csvEscape(r.status),
       csvEscape(r.verificationStatus),
       csvEscape(r.verifiedBy?.name ?? ''),

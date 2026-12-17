@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, Request } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { authenticate, requirePermission } from '../middleware/auth';
@@ -31,7 +31,8 @@ function computeStatus(now: Date): string {
 
 function validateLocationSecurity(
   isMocked: boolean,
-  accuracyMeters?: number
+  accuracyMeters?: number,
+  maxAccuracyEnv = Number(process.env.MAX_GPS_ACCURACY_METERS ?? 50)
 ): { status: number; error: string } | null {
   if (isMocked) {
     return {
@@ -39,14 +40,27 @@ function validateLocationSecurity(
       error: 'Mocked or spoofed GPS location detected. Attendance rejected.',
     };
   }
-  const maxAccuracy = Number(process.env.MAX_GPS_ACCURACY_METERS ?? 50);
-  if (accuracyMeters !== undefined && accuracyMeters > maxAccuracy) {
+  if (accuracyMeters !== undefined && accuracyMeters > maxAccuracyEnv) {
     return {
       status: 400,
-      error: `GPS accuracy too low (±${Math.round(accuracyMeters)}m). Required: ≤${maxAccuracy}m.`,
+      error: `GPS accuracy too low (±${Math.round(accuracyMeters)}m). Required: ≤${maxAccuracyEnv}m.`,
     };
   }
   return null;
+}
+
+const webClockOutSchema = z.object({
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  accuracyMeters: z.number().min(0).optional(),
+});
+
+function isMobileUserAgent(req: Request): boolean {
+  if (req.get('sec-ch-ua-mobile') === '?1') {
+    return true;
+  }
+  const ua = req.get('user-agent') ?? '';
+  return /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini|mobile|tablet/i.test(ua);
 }
 
 router.post('/clock-in', authenticate, requirePermission('canClockAttendance'), async (req, res) => {
@@ -191,6 +205,143 @@ router.post('/clock-out', authenticate, requirePermission('canClockAttendance'),
   res.json({ record });
 });
 
+router.post('/web-clock-in', authenticate, requirePermission('canClockAttendance'), async (req, res) => {
+  if (isMobileUserAgent(req)) {
+    res.status(403).json({
+      error: 'Web WFH auto clock-in is restricted to desktop, laptop, or Mac browsers.',
+    });
+    return;
+  }
+
+  const parsed = clockPayloadSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid coordinates payload', details: parsed.error.flatten() });
+    return;
+  }
+
+  const { latitude, longitude, accuracyMeters, isMocked, notes } = parsed.data;
+  const maxWebAccuracy = Number(process.env.WEB_MAX_GPS_ACCURACY_METERS ?? 100);
+  const securityError = validateLocationSecurity(isMocked, accuracyMeters, maxWebAccuracy);
+  if (securityError) {
+    res.status(securityError.status).json({ error: securityError.error });
+    return;
+  }
+
+  const activeOffices = await prisma.officeLocation.findMany({ where: { isActive: true } });
+  const check = evaluateGeofence(latitude, longitude, activeOffices);
+
+  const now = new Date();
+  const dateStr = todayDateStr(now);
+
+  const openRecord = await prisma.attendanceRecord.findFirst({
+    where: {
+      userId: req.user!.id,
+      date: dateStr,
+      clockOutAt: null,
+    },
+    orderBy: { clockInAt: 'desc' },
+    include: {
+      office: { select: { id: true, name: true, radiusMeters: true } },
+    },
+  });
+
+  if (check.allowed && check.nearestOffice) {
+    res.json({
+      action: 'USE_MOBILE_APP',
+      office: {
+        id: check.nearestOffice.id,
+        name: check.nearestOffice.name,
+        radiusMeters: check.nearestOffice.radiusMeters,
+      },
+      alreadyClockedIn: Boolean(openRecord),
+    });
+    return;
+  }
+
+  if (openRecord) {
+    res.json({
+      action: 'ALREADY_CLOCKED_IN',
+      record: openRecord,
+    });
+    return;
+  }
+
+  const record = await prisma.attendanceRecord.create({
+    data: {
+      userId: req.user!.id,
+      officeId: null,
+      date: dateStr,
+      workMode: 'WFH',
+      channel: 'WEB_DESKTOP',
+      clockInAt: now,
+      clockInLat: latitude,
+      clockInLng: longitude,
+      clockInDistanceMeters: check.distanceMeters ?? 0,
+      status: computeStatus(now),
+      isMocked,
+      accuracyMeters: accuracyMeters ?? null,
+      notes: notes ?? 'Auto clocked in via Web (WFH)',
+    },
+    include: {
+      office: { select: { id: true, name: true, radiusMeters: true } },
+    },
+  });
+
+  res.status(201).json({ action: 'CLOCKED_IN_WFH', record });
+});
+
+router.post('/web-clock-out', authenticate, requirePermission('canClockAttendance'), async (req, res) => {
+  const parsed = webClockOutSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid clock-out payload', details: parsed.error.flatten() });
+    return;
+  }
+
+  const openRecord = await prisma.attendanceRecord.findFirst({
+    where: {
+      userId: req.user!.id,
+      clockOutAt: null,
+      channel: 'WEB_DESKTOP',
+    },
+    orderBy: { clockInAt: 'desc' },
+  });
+
+  if (!openRecord) {
+    res.json({ clockedOut: false, message: 'No active web WFH shift found' });
+    return;
+  }
+
+  const { latitude, longitude } = parsed.data;
+  let clockOutDistanceMeters: number | null = null;
+  if (latitude !== undefined && longitude !== undefined) {
+    const activeOffices = await prisma.officeLocation.findMany({ where: { isActive: true } });
+    const check = evaluateGeofence(latitude, longitude, activeOffices);
+    clockOutDistanceMeters = check.distanceMeters;
+  }
+
+  const now = new Date();
+  const totalMinutes = Math.max(
+    1,
+    Math.round((now.getTime() - openRecord.clockInAt.getTime()) / 60000)
+  );
+
+  const record = await prisma.attendanceRecord.update({
+    where: { id: openRecord.id },
+    data: {
+      clockOutAt: now,
+      clockOutLat: latitude ?? null,
+      clockOutLng: longitude ?? null,
+      clockOutDistanceMeters,
+      totalMinutes,
+    },
+    include: {
+      office: { select: { id: true, name: true, radiusMeters: true } },
+    },
+  });
+
+  res.json({ clockedOut: true, record });
+});
+
 router.get('/today', authenticate, async (req, res) => {
   const dateStr = todayDateStr();
   const records = await prisma.attendanceRecord.findMany({
@@ -314,6 +465,143 @@ router.patch('/:id/verify', authenticate, async (req, res) => {
   });
 
   res.json({ record });
+});
+
+router.post('/web-clock-in', authenticate, requirePermission('canClockAttendance'), async (req, res) => {
+  if (isMobileUserAgent(req)) {
+    res.status(403).json({
+      error: 'Web WFH auto clock-in is restricted to desktop, laptop, or Mac browsers.',
+    });
+    return;
+  }
+
+  const parsed = clockPayloadSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid coordinates payload', details: parsed.error.flatten() });
+    return;
+  }
+
+  const { latitude, longitude, accuracyMeters, isMocked, notes } = parsed.data;
+  const maxWebAccuracy = Number(process.env.WEB_MAX_GPS_ACCURACY_METERS ?? 100);
+  const securityError = validateLocationSecurity(isMocked, accuracyMeters, maxWebAccuracy);
+  if (securityError) {
+    res.status(securityError.status).json({ error: securityError.error });
+    return;
+  }
+
+  const activeOffices = await prisma.officeLocation.findMany({ where: { isActive: true } });
+  const check = evaluateGeofence(latitude, longitude, activeOffices);
+
+  const now = new Date();
+  const dateStr = todayDateStr(now);
+
+  const openRecord = await prisma.attendanceRecord.findFirst({
+    where: {
+      userId: req.user!.id,
+      date: dateStr,
+      clockOutAt: null,
+    },
+    orderBy: { clockInAt: 'desc' },
+    include: {
+      office: { select: { id: true, name: true, radiusMeters: true } },
+    },
+  });
+
+  if (check.allowed && check.nearestOffice) {
+    res.json({
+      action: 'USE_MOBILE_APP',
+      office: {
+        id: check.nearestOffice.id,
+        name: check.nearestOffice.name,
+        radiusMeters: check.nearestOffice.radiusMeters,
+      },
+      alreadyClockedIn: Boolean(openRecord),
+    });
+    return;
+  }
+
+  if (openRecord) {
+    res.json({
+      action: 'ALREADY_CLOCKED_IN',
+      record: openRecord,
+    });
+    return;
+  }
+
+  const record = await prisma.attendanceRecord.create({
+    data: {
+      userId: req.user!.id,
+      officeId: null,
+      date: dateStr,
+      workMode: 'WFH',
+      channel: 'WEB_DESKTOP',
+      clockInAt: now,
+      clockInLat: latitude,
+      clockInLng: longitude,
+      clockInDistanceMeters: check.distanceMeters ?? 0,
+      status: computeStatus(now),
+      isMocked,
+      accuracyMeters: accuracyMeters ?? null,
+      notes: notes ?? 'Auto clocked in via Web (WFH)',
+    },
+    include: {
+      office: { select: { id: true, name: true, radiusMeters: true } },
+    },
+  });
+
+  res.status(201).json({ action: 'CLOCKED_IN_WFH', record });
+});
+
+router.post('/web-clock-out', authenticate, requirePermission('canClockAttendance'), async (req, res) => {
+  const parsed = webClockOutSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid clock-out payload', details: parsed.error.flatten() });
+    return;
+  }
+
+  const openRecord = await prisma.attendanceRecord.findFirst({
+    where: {
+      userId: req.user!.id,
+      clockOutAt: null,
+      channel: 'WEB_DESKTOP',
+    },
+    orderBy: { clockInAt: 'desc' },
+  });
+
+  if (!openRecord) {
+    res.json({ clockedOut: false, message: 'No active web WFH shift found' });
+    return;
+  }
+
+  const { latitude, longitude } = parsed.data;
+  let clockOutDistanceMeters: number | null = null;
+  if (latitude !== undefined && longitude !== undefined) {
+    const activeOffices = await prisma.officeLocation.findMany({ where: { isActive: true } });
+    const check = evaluateGeofence(latitude, longitude, activeOffices);
+    clockOutDistanceMeters = check.distanceMeters;
+  }
+
+  const now = new Date();
+  const totalMinutes = Math.max(
+    1,
+    Math.round((now.getTime() - openRecord.clockInAt.getTime()) / 60000)
+  );
+
+  const record = await prisma.attendanceRecord.update({
+    where: { id: openRecord.id },
+    data: {
+      clockOutAt: now,
+      clockOutLat: latitude ?? null,
+      clockOutLng: longitude ?? null,
+      clockOutDistanceMeters,
+      totalMinutes,
+    },
+    include: {
+      office: { select: { id: true, name: true, radiusMeters: true } },
+    },
+  });
+
+  res.json({ clockedOut: true, record });
 });
 
 export default router;
